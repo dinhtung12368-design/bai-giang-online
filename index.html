@@ -3784,6 +3784,8 @@ async function publishVideoLesson(file, info, showStatus) {
     renderFilterPills();
     renderAll();
     document.getElementById('uploadFileInput').value = '';
+    ['uploadTitleInput', 'uploadDescInput', 'uploadThumbInput'].forEach(function(x) { document.getElementById(x).value = ''; });
+    document.getElementById('uploadFileNameDisplay').textContent = 'Bấm vào đây để chọn file từ máy tính (.mp4, .html, .pdf, .docx, .pptx)';
     document.getElementById('uploadExternalUrlInput').value = '';
     if (tokenInp) tokenInp.value = '';
     showUploadTokenField(false);
