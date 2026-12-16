@@ -1945,14 +1945,19 @@
       <button class="modal-close" onclick="closeUploadLessonModal()">✕</button>
     </div>
     <p style="font-size:12px;color:var(--text-secondary);line-height:1.45;margin-bottom:10px;">
-      Chọn file bài giảng E-Learning (<code>.html</code>), Trò chơi tương tác (<code>.html</code>) hoặc Tài liệu (<code>.pdf, .docx, .pptx</code>) từ máy tính để đưa trực tiếp lên Cổng học liệu:
+      Chọn file bài giảng E-Learning (<code>.html</code>), Trò chơi tương tác (<code>.html</code>) Tài liệu (<code>.pdf, .docx, .pptx</code>) hoặc Video bài giảng (<code>.mp4</code> đến 50 MB; video nặng hơn thì đăng lên YouTube / Google Drive rồi dán link vào ô bên dưới) từ máy tính để đưa trực tiếp lên Cổng học liệu:
     </p>
 
     <div class="upload-dropzone" onclick="document.getElementById('uploadFileInput').click()">
       <div style="font-size:24px;margin-bottom:4px;">📂</div>
-      <div id="uploadFileNameDisplay" style="font-size:13px;font-weight:800;color:#38bdf8;">Bấm vào đây để chọn file từ máy tính (.html, .pdf, .docx, .pptx)</div>
+      <div id="uploadFileNameDisplay" style="font-size:13px;font-weight:800;color:#38bdf8;">Bấm vào đây để chọn file từ máy tính (.mp4, .html, .pdf, .docx, .pptx)</div>
       <div style="font-size:11px;color:var(--text-muted);margin-top:2px;">Hệ thống tự động nhận diện tên bài, đếm số Slide và bật chế độ Full màn hình</div>
-      <input type="file" id="uploadFileInput" accept=".html,.htm,.pdf,.doc,.docx,.ppt,.pptx" style="display:none" onchange="handleUploadFileSelect(this)">
+      <input type="file" id="uploadFileInput" accept=".html,.htm,.pdf,.doc,.docx,.ppt,.pptx,.mp4,video/mp4" style="display:none" onchange="handleUploadFileSelect(this)">
+    </div>
+
+    <div id="uploadTokenWrap" class="upload-field" style="display:none;">
+      <label>☁️ GitHub Token (bắt buộc khi đăng video, chỉ nhập một lần trên máy này):</label>
+      <input type="password" id="uploadTokenInput" class="upload-input" placeholder="github_pat_... hoặc ghp_...">
     </div>
 
     <div class="upload-field">
@@ -2009,7 +2014,7 @@
 
     <div class="upload-field">
       <label>🔗 Hoặc dán Đường dẫn (URL) ngoài (Nếu không tải file từ máy):</label>
-      <input type="text" id="uploadExternalUrlInput" class="upload-input" placeholder="Tùy chọn: https://... (Canva, Google Drive, YouTube, Azota...)">
+      <input type="text" id="uploadExternalUrlInput" class="upload-input" oninput="showUploadTokenField(!!parseVideoLink(this.value))" placeholder="Tùy chọn: https://... (Canva, Google Drive, YouTube, Azota...)">
     </div>
 
     <div id="uploadPinWrap" class="upload-field">
@@ -2328,7 +2333,8 @@ function getLessonMeta(l) {
     type: isGame ? 'game' : 'lesson',
     badge: badge,
     features: features,
-    featured: !!l.featured
+    featured: !!l.featured,
+    video: !!l.video
   };
 }
 
@@ -2499,8 +2505,8 @@ function renderAll() {
   grid.innerHTML = filtered.map(function(item) {
     var icon = SUBJECT_ICONS[item.subject] || '📘';
     var isGame = item.type === 'game';
-    var unitLabel = isGame ? (item.slides + ' thử thách') : (item.slides + ' slide');
-    var playLabel = isGame ? '🎮 Chơi ngay' : '▶ Vào học ngay';
+    var unitLabel = item.video ? 'Video' : (isGame ? (item.slides + ' thử thách') : (item.slides + ' slide'));
+    var playLabel = item.video ? '🎬 Xem video' : (isGame ? '🎮 Chơi ngay' : '▶ Vào học ngay');
     var badgeClass = item.featured ? 'is-featured' : (isGame ? 'is-game' : '');
     var chipsHtml = item.features.map(function(f) {
       return '<span class="feature-chip">' + f + '</span>';
@@ -2813,14 +2819,29 @@ async function syncDeleteToServerAndGithub(slug, title) {
       }
     }
 
+    // Xóa file video (nếu là bài video). Liệt kê thư mục để lấy sha của file lớn
+    var resDir = await fetch('https://api.github.com/repos/' + owner + '/' + repo + '/contents/lessons/' + slug, { headers: headers });
+    if (resDir.ok) {
+      var files = await resDir.json();
+      var video = Array.isArray(files) && files.find(function(f) { return f.name === 'video.mp4'; });
+      if (video) {
+        await fetch('https://api.github.com/repos/' + owner + '/' + repo + '/contents/' + video.path, {
+          method: 'DELETE',
+          headers: headers,
+          body: JSON.stringify({ message: 'Delete video ' + slug, sha: video.sha })
+        });
+      }
+    }
+
     // Cập nhật mảng LESSONS trong index.html trên GitHub
     var resIdx = await fetch('https://api.github.com/repos/' + owner + '/' + repo + '/contents/index.html', { headers: headers });
     if (resIdx.ok) {
       var idxData = await resIdx.json();
       var decoded = decodeURIComponent(escape(atob(idxData.content.replace(/\n/g, ''))));
-      var activeNow = getActiveLessons();
-      var newLessonsJson = JSON.stringify(activeNow, null, 2);
-      var updatedHtml = decoded.replace(/var LESSONS = \[[\s\S]*?\];/, 'var LESSONS = ' + newLessonsJson + ';');
+      // Chỉ gỡ đúng bài này khỏi danh sách đang có trên GitHub, giữ nguyên các bài khác
+      var repoList = JSON.parse(decoded.match(/var LESSONS = (\[[\s\S]*?\]);/)[1]);
+      var newLessonsJson = JSON.stringify(repoList.filter(function(x) { return x.id !== slug; }), null, 2);
+      var updatedHtml = decoded.replace(/var LESSONS = \[[\s\S]*?\];/, function() { return 'var LESSONS = ' + newLessonsJson + ';'; });
       var encoded = btoa(unescape(encodeURIComponent(updatedHtml)));
       await fetch('https://api.github.com/repos/' + owner + '/' + repo + '/contents/index.html', {
         method: 'PUT',
@@ -3271,6 +3292,12 @@ function handleUploadFileSelect(input) {
 
   var fname = f.name.toLowerCase();
   var typeSel = document.getElementById('uploadTypeSelect');
+  showUploadTokenField(isMp4File(f));
+  if (isMp4File(f)) {
+    if (typeSel) typeSel.value = 'lesson';
+    if (disp) disp.textContent = '✅ Đã chọn video: ' + f.name + ' (' + (f.size / 1048576).toFixed(1) + ' MB)';
+    return;
+  }
   if (fname.endsWith('.pdf') || fname.endsWith('.doc') || fname.endsWith('.docx') || fname.endsWith('.ppt') || fname.endsWith('.pptx')) {
     if (typeSel) typeSel.value = 'doc';
   } else if (/game|quiz|trieu-phu|vong-quay|giai-cuu|dua-top/i.test(fname)) {
@@ -3353,6 +3380,13 @@ async function submitUploadLesson() {
   }
   if (!title) {
     title = file ? file.name.replace(/\.[^.]+$/, '') : 'Học liệu mới';
+  }
+
+  var link = !file && parseVideoLink(extUrl);
+  if (link || (file && isMp4File(file))) {
+    if (link && title === 'Học liệu mới') title = 'Video bài giảng';
+    await publishVideoLesson(file, { title: title, subject: subject, description: desc, thumbFile: thumbFile, link: link || null }, showStatus);
+    return;
   }
 
   var btn = document.getElementById('submitUploadBtn');
@@ -3508,6 +3542,227 @@ async function submitUploadLesson() {
   if (btn) { btn.disabled = false; btn.textContent = '🚀 Đăng ngay lên Web'; }
   closeUploadLessonModal();
   showPortalToast('🎉 Đã đăng "' + title + '" lên Cổng học liệu thành công!', false);
+}
+
+// =========================================================================
+// ĐĂNG VIDEO BÀI GIẢNG MP4: đưa thẳng lên GitHub (1 commit: video + trang xem + ảnh bìa + danh sách bài)
+// =========================================================================
+var MAX_VIDEO_MB = 50;
+
+function isMp4File(f) {
+  return !!f && /\.mp4$/i.test(f.name);
+}
+
+function showUploadTokenField(isVideo) {
+  var wrap = document.getElementById('uploadTokenWrap');
+  if (!wrap) return;
+  var saved = '';
+  try { saved = localStorage.getItem(GH_TOKEN_STORAGE_KEY) || ''; } catch (e) {}
+  wrap.style.display = (isVideo && !saved) ? 'flex' : 'none';
+}
+
+// Nhận link video YouTube hoặc Google Drive (video nặng bao nhiêu cũng được)
+function parseVideoLink(url) {
+  var u;
+  try { u = new URL(String(url || '').trim()); } catch (e) { return null; }
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+  var host = u.hostname.replace(/^(www|m)\./, '');
+  var m, id = null;
+  if (host === 'youtu.be') {
+    id = u.pathname.slice(1).split('/')[0];
+  } else if (host === 'youtube.com') {
+    m = u.pathname.match(/^\/(shorts|embed|live)\/([^\/]+)/);
+    id = m ? m[2] : u.searchParams.get('v');
+  }
+  if (id && /^[\w-]{11}$/.test(id)) {
+    return { embed: 'https://www.youtube.com/embed/' + id, cover: 'https://i.ytimg.com/vi/' + id + '/hqdefault.jpg', feature: '▶️ YouTube' };
+  }
+  if (host === 'drive.google.com') {
+    m = u.pathname.match(/^\/file\/d\/([\w-]+)/);
+    id = m ? m[1] : u.searchParams.get('id');
+    if (id && /^[\w-]+$/.test(id)) {
+      return { embed: 'https://drive.google.com/file/d/' + id + '/preview', cover: null, feature: '📁 Google Drive' };
+    }
+  }
+  return null;
+}
+
+function escapeHtmlText(s) {
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function utf8ToBase64(str) {
+  return btoa(unescape(encodeURIComponent(str)));
+}
+
+// Lấy 1 khung hình của video làm ảnh bìa; không được thì trả về null
+function captureVideoCover(file) {
+  return new Promise(function(resolve) {
+    var v = document.createElement('video');
+    var url = URL.createObjectURL(file);
+    var done = false;
+    function finish(result) {
+      if (done) return;
+      done = true;
+      URL.revokeObjectURL(url);
+      resolve(result);
+    }
+    setTimeout(function() { finish(null); }, 8000);
+    v.muted = true;
+    v.preload = 'auto';
+    v.onerror = function() { finish(null); };
+    v.onloadeddata = function() { v.currentTime = Math.min(2, (v.duration || 0) / 2); };
+    v.onseeked = function() {
+      try {
+        var c = document.createElement('canvas');
+        c.width = 800;
+        c.height = 450;
+        var ctx = c.getContext('2d');
+        ctx.fillStyle = '#000';
+        ctx.fillRect(0, 0, 800, 450);
+        var k = Math.min(800 / v.videoWidth, 450 / v.videoHeight);
+        var w = v.videoWidth * k, h = v.videoHeight * k;
+        ctx.drawImage(v, (800 - w) / 2, (450 - h) / 2, w, h);
+        finish(c.toDataURL('image/webp', 0.86));
+      } catch (e) { finish(null); }
+    };
+    v.src = url;
+  });
+}
+
+function buildVideoPlayerPage(title, desc, embed) {
+  var back = "if(window.parent&&window.parent!==window){window.parent.postMessage('dt-close-lesson-stage','*')}else{location.href='../../index.html'}";
+  return '<!DOCTYPE html>\n<html lang="vi"><head><meta charset="UTF-8">' +
+    '<meta name="viewport" content="width=device-width, initial-scale=1">' +
+    '<title>' + escapeHtmlText(title) + '</title>' +
+    '<style>body{margin:0;background:#070d19;color:#f8fafc;font-family:sans-serif;text-align:center}' +
+    'header{display:flex;gap:12px;align-items:center;padding:10px 12px;text-align:left}' +
+    'h1{font-size:17px;margin:0}button{padding:8px 14px;border-radius:999px;background:#0284c7;color:#fff;font-weight:800;border:2px solid #7dd3fc;cursor:pointer;white-space:nowrap}' +
+    'video{width:100%;max-height:80vh;background:#000}iframe{width:100%;max-width:142vh;aspect-ratio:16/9;border:0;background:#000}p{max-width:760px;margin:12px auto;padding:0 14px;line-height:1.5}</style></head><body>' +
+    '<header><button type="button" onclick="' + back + '">🏠 Cổng bài giảng</button><h1>' + escapeHtmlText(title) + '</h1></header>' +
+    (embed
+      ? '<iframe src="' + embed + '" title="Video bài giảng" allow="autoplay; fullscreen; encrypted-media; picture-in-picture" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>'
+      : '<video src="video.mp4" controls playsinline preload="metadata">Trình duyệt không phát được video này.</video>') +
+    '<p>' + escapeHtmlText(desc) + '</p></body></html>';
+}
+
+async function githubApi(token, path, method, body) {
+  var res = await fetch('https://api.github.com/repos/dinhtung12368-design/bai-giang-online/' + path, {
+    method: method || 'GET',
+    cache: 'no-store',
+    headers: { 'Authorization': 'token ' + token, 'Accept': 'application/vnd.github+json' },
+    body: body ? JSON.stringify(body) : undefined
+  });
+  if (!res.ok) {
+    var err = new Error('GitHub ' + res.status);
+    err.status = res.status;
+    throw err;
+  }
+  return res.json();
+}
+
+async function publishVideoLesson(file, info, showStatus) {
+  var link = info.link;
+  if (file && file.size > MAX_VIDEO_MB * 1048576) {
+    showStatus('⚠️ Video nặng ' + (file.size / 1048576).toFixed(1) + ' MB, vượt giới hạn ' + MAX_VIDEO_MB + ' MB. Thầy nén video nhỏ lại, hoặc đăng lên YouTube hoặc Google Drive, rồi mở lại trang này và chỉ dán link vào ô "Đường dẫn ngoài".', true);
+    return;
+  }
+  var tokenInp = document.getElementById('uploadTokenInput');
+  var token = '';
+  try { token = (localStorage.getItem(GH_TOKEN_STORAGE_KEY) || '').trim(); } catch (e) {}
+  if (!token) token = (tokenInp ? tokenInp.value : '').trim();
+  if (!token) {
+    showUploadTokenField(true);
+    showStatus('⚠️ Cần GitHub Token để đăng video cho học sinh xem được. Dán token vào ô ở trên rồi bấm đăng lại.', true);
+    return;
+  }
+
+  var btn = document.getElementById('submitUploadBtn');
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ Đang tải video lên...'; }
+  try {
+    showStatus(link ? '⏳ Đang đăng bài video lên web...' : '⏳ Đang tải video lên GitHub, thầy đừng đóng trang...', false);
+    var slug = makeLessonSlug(info.title);
+    var desc = info.description || ('Video bài giảng môn ' + info.subject + '.');
+    var cover = info.thumbFile ? await readDataUrlFromFile(info.thumbFile) : (link ? link.cover : await captureVideoCover(file));
+    if (!cover) cover = generateAutoCoverDataUrl(info.title, info.subject, '', false);
+    var videoBlob = null;
+    if (file) {
+      var videoDataUrl = await readDataUrlFromFile(file);
+      if (!videoDataUrl) throw new Error('Không đọc được file video');
+      videoBlob = await githubApi(token, 'git/blobs', 'POST', { content: videoDataUrl.slice(videoDataUrl.indexOf(',') + 1), encoding: 'base64' });
+    }
+
+    var head = (await githubApi(token, 'git/ref/heads/main')).object.sha;
+    var baseTree = (await githubApi(token, 'git/commits/' + head)).tree.sha;
+    var idx = await githubApi(token, 'contents/index.html?ref=' + head);
+    var html = decodeURIComponent(escape(atob(idx.content.replace(/\n/g, ''))));
+    var found = html.match(/var LESSONS = (\[[\s\S]*?\]);/);
+    if (!found) throw new Error('Không tìm thấy danh sách bài trong index.html');
+    var list = JSON.parse(found[1]);
+
+    // Không ghi đè bài tương tác cũ trùng tên
+    var base = slug, n = 1;
+    while (list.some(function(x) { return x.id === slug && !x.video; })) slug = base + '-video' + (n++ > 1 ? n : '');
+
+    var thumbExt = (cover.match(/^data:image\/(\w+)/) || [])[1] || 'webp';
+    var thumbPath = cover.indexOf('data:') === 0 ? 'thumbnails/' + slug + '.' + thumbExt : cover;
+    var now = new Date();
+    var entry = {
+      id: slug,
+      title: info.title,
+      description: desc,
+      subject: info.subject,
+      file: 'lessons/' + slug + '/index.html',
+      slides: 1,
+      date: String(now.getDate()).padStart(2, '0') + '/' + String(now.getMonth() + 1).padStart(2, '0') + '/' + now.getFullYear(),
+      thumbnail: thumbPath,
+      type: 'lesson',
+      badge: '🎬 Video bài giảng',
+      features: [link ? link.feature : '🎬 Video MP4', '📱 Xem trên điện thoại'],
+      featured: false,
+      video: true
+    };
+    list = list.filter(function(x) { return x.id !== slug; });
+    list.unshift(entry);
+    var newHtml = html.replace(found[0], function() { return 'var LESSONS = ' + JSON.stringify(list, null, 2) + ';'; });
+
+    var tree = videoBlob ? [{ path: 'lessons/' + slug + '/video.mp4', mode: '100644', type: 'blob', sha: videoBlob.sha }] : [];
+    async function addBlob(path, base64) {
+      var b = await githubApi(token, 'git/blobs', 'POST', { content: base64, encoding: 'base64' });
+      tree.push({ path: path, mode: '100644', type: 'blob', sha: b.sha });
+    }
+    await addBlob('lessons/' + slug + '/index.html', utf8ToBase64(buildVideoPlayerPage(info.title, desc, link && link.embed)));
+    if (cover.indexOf('data:') === 0) await addBlob(thumbPath, cover.slice(cover.indexOf(',') + 1));
+    await addBlob('index.html', utf8ToBase64(newHtml));
+
+    var newTree = await githubApi(token, 'git/trees', 'POST', { base_tree: baseTree, tree: tree });
+    var commit = await githubApi(token, 'git/commits', 'POST', { message: 'Đăng video: ' + info.title, tree: newTree.sha, parents: [head] });
+    await githubApi(token, 'git/refs/heads/main', 'PATCH', { sha: commit.sha });
+
+    try { localStorage.setItem(GH_TOKEN_STORAGE_KEY, token); } catch (e) {}
+    LESSONS = LESSONS.filter(function(x) { return x.id !== slug; });
+    LESSONS.unshift(entry);
+    saveDeletedIds(getDeletedIds().filter(function(x) { return x !== slug; }));
+    saveCustomAddedLessons(getCustomAddedLessons().filter(function(x) { return x.id !== slug; }));
+    renderSpotlight();
+    renderFilterPills();
+    renderAll();
+    document.getElementById('uploadFileInput').value = '';
+    document.getElementById('uploadExternalUrlInput').value = '';
+    if (tokenInp) tokenInp.value = '';
+    showUploadTokenField(false);
+    closeUploadLessonModal();
+    showPortalToast('🎉 Đã đăng video "' + info.title + '". Chờ vài phút để web cập nhật rồi mới bấm xem.', false);
+  } catch (e) {
+    var why = e.status === 401 ? 'Token sai hoặc đã hết hạn.'
+      : (e.status === 403 || e.status === 404) ? 'Token chưa có quyền ghi vào kho bai-giang-online.'
+      : e.status === 422 ? 'Kho vừa thay đổi hoặc file không được chấp nhận, thầy thử đăng lại.'
+      : escapeHtmlText(e.message);
+    if (e.status === 401) { try { localStorage.removeItem(GH_TOKEN_STORAGE_KEY); } catch (x) {} showUploadTokenField(true); }
+    showStatus('❌ Chưa đăng được video. ' + why, true);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '🚀 Đăng ngay lên Web'; }
+  }
 }
 
 // Initialize Portal
