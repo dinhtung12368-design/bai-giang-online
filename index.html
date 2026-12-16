@@ -1977,13 +1977,18 @@
       <div class="upload-field" style="margin-bottom:0;">
         <label>🧭 Môn học / Chuyên đề:</label>
         <select id="uploadSubjectSelect" class="upload-select">
-          <option value="Toán học 9">📐 Toán học 9</option>
+          <option value="Toán 6">📐 Toán 6</option>
+          <option value="Toán 7">📐 Toán 7</option>
+          <option value="Toán 8">📐 Toán 8</option>
+          <option value="Toán 9">📐 Toán 9</option>
+          <option value="Vật lí 6">⚡ Vật lí 6</option>
+          <option value="Vật lí 7">⚡ Vật lí 7</option>
+          <option value="Vật lí 8">⚡ Vật lí 8</option>
+          <option value="Vật lí 9">⚡ Vật lí 9</option>
           <option value="Khoa học tự nhiên">🌿 Khoa học tự nhiên</option>
           <option value="Giáo dục địa phương">🏔️ Giáo dục địa phương</option>
           <option value="Kỹ năng số">💻 Kỹ năng số</option>
           <option value="Chuyên đề AI & CNTT">🚀 Chuyên đề AI &amp; CNTT</option>
-          <option value="Toán học">📐 Toán học (THCS)</option>
-          <option value="Vật lý">⚡ Vật lý</option>
           <option value="Hóa học">🧪 Hóa học</option>
           <option value="Sinh học">🧬 Sinh học</option>
           <option value="Tin học">💻 Tin học</option>
@@ -2414,6 +2419,24 @@ var SUBJECT_ICONS = {
   'Công nghệ': '⚙️'
 };
 
+var GRADE_SUBJECTS = [];
+['Toán', 'Vật lí'].forEach(function(mon) {
+  [6, 7, 8, 9].forEach(function(lop) {
+    GRADE_SUBJECTS.push(mon + ' ' + lop);
+    SUBJECT_ICONS[mon + ' ' + lop] = mon === 'Toán' ? '📐' : '⚡';
+  });
+});
+
+// Đổi tên môn kiểu cũ ('Toán học 9', 'Vật lý'...) sang môn theo lớp; lớp lấy từ tên môn hoặc tên bài
+function subjectByGrade(subject, title) {
+  var t = normalizeVN(subject);
+  var mon = /^toan( hoc)?( [6-9])?$/.test(t) ? 'Toán' : (/^vat l[yi]( [6-9])?$/.test(t) ? 'Vật lí' : null);
+  if (!mon) return subject;
+  var name = normalizeVN(title);
+  var m = t.match(/ ([6-9])$/) || name.match(/(?:toan|vat l[yi]|khtn|lop) ?([6-9])(?![0-9])/);
+  return m ? mon + ' ' + m[1] : subject;
+}
+
 var currentFilter = 'all';
 
 function normalizeVN(str) {
@@ -2451,7 +2474,7 @@ function getLessonMeta(l) {
     id: l.id,
     title: l.title || 'Bài giảng E-Learning',
     description: desc,
-    subject: l.subject || 'Chuyên đề tổng hợp',
+    subject: subjectByGrade(l.subject || 'Chuyên đề tổng hợp', l.title || ''),
     file: l.file || ('lessons/' + l.id + '/index.html'),
     slides: slides,
     date: l.date || '20/08/2026',
@@ -2534,10 +2557,11 @@ function renderFilterPills() {
   html += '<button class="filter-pill ' + (currentFilter === 'type:lesson' ? 'active' : '') + '" data-filter="type:lesson" onclick="setFilter(this.dataset.filter)">📘 Bài giảng E-Learning <span class="filter-count">' + lessonCount + '</span></button>';
   html += '<button class="filter-pill ' + (currentFilter === 'type:game' ? 'active' : '') + '" data-filter="type:game" onclick="setFilter(this.dataset.filter)">🎮 Trò chơi tương tác <span class="filter-count">' + gameCount + '</span></button>';
 
-  Object.keys(subjectsMap).forEach(function(s) {
+  var others = Object.keys(subjectsMap).filter(function(s) { return GRADE_SUBJECTS.indexOf(s) === -1; });
+  GRADE_SUBJECTS.concat(others).forEach(function(s) {
     var icon = SUBJECT_ICONS[s] || '📚';
     var key = 'subj:' + s;
-    html += '<button class="filter-pill ' + (currentFilter === key ? 'active' : '') + '" data-filter="' + key.replace(/"/g, '&quot;') + '" onclick="setFilter(this.dataset.filter)">' + icon + ' ' + s + ' <span class="filter-count">' + subjectsMap[s] + '</span></button>';
+    html += '<button class="filter-pill ' + (currentFilter === key ? 'active' : '') + '" data-filter="' + key.replace(/"/g, '&quot;') + '" onclick="setFilter(this.dataset.filter)">' + icon + ' ' + s + ' <span class="filter-count">' + (subjectsMap[s] || 0) + '</span></button>';
   });
 
   document.getElementById('filterBar').innerHTML = html;
@@ -3483,7 +3507,7 @@ async function submitUploadLesson() {
   var file = (fileInp && fileInp.files && fileInp.files[0]) ? fileInp.files[0] : null;
   var extUrl = (document.getElementById('uploadExternalUrlInput').value || '').trim();
   var title = (document.getElementById('uploadTitleInput').value || '').trim();
-  var subject = (document.getElementById('uploadSubjectSelect').value || 'Toán học 9').trim();
+  var subject = (document.getElementById('uploadSubjectSelect').value || 'Toán 6').trim();
   var rawType = (document.getElementById('uploadTypeSelect').value || 'lesson').trim();
   var slides = parseInt(document.getElementById('uploadSlidesInput').value || '10', 10) || 10;
   var desc = (document.getElementById('uploadDescInput').value || '').trim();
